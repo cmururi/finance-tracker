@@ -13,6 +13,7 @@ Design notes
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -54,6 +55,25 @@ class Transaction:
     category_id: int | None = None
     dedup_key: str | None = None
     id: int | None = None
+
+
+_INSERT_TRANSACTION = (
+    "INSERT INTO transactions "
+    "(account_id, posted_on, description, amount_cents, category_id, dedup_key) "
+    "VALUES (?, ?, ?, ?, ?, ?) "
+    "ON CONFLICT(account_id, dedup_key) DO NOTHING"
+)
+
+
+def _insert_params(txn: Transaction) -> tuple[object, ...]:
+    return (
+        txn.account_id,
+        txn.posted_on.isoformat(),
+        txn.description,
+        txn.amount_cents,
+        txn.category_id,
+        txn.dedup_key,
+    )
 
 
 class Storage:
@@ -122,24 +142,26 @@ class Storage:
         (account_id, dedup_key) already exists.
         """
         with self._conn:
-            cur = self._conn.execute(
-                "INSERT INTO transactions "
-                "(account_id, posted_on, description, amount_cents, "
-                " category_id, dedup_key) "
-                "VALUES (?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(account_id, dedup_key) DO NOTHING",
-                (
-                    txn.account_id,
-                    txn.posted_on.isoformat(),
-                    txn.description,
-                    txn.amount_cents,
-                    txn.category_id,
-                    txn.dedup_key,
-                ),
-            )
+            cur = self._conn.execute(_INSERT_TRANSACTION, _insert_params(txn))
         if cur.rowcount == 0:
             return None
         return int(cur.lastrowid)
+
+    def add_many(self, txns: Iterable[Transaction]) -> tuple[int, int]:
+        """Insert many transactions in one atomic step.
+
+        Returns ``(inserted, skipped_duplicates)``. If any insert fails, for
+        example because the account does not exist, nothing is saved.
+        """
+        inserted = skipped = 0
+        with self._conn:
+            for txn in txns:
+                cur = self._conn.execute(_INSERT_TRANSACTION, _insert_params(txn))
+                if cur.rowcount == 0:
+                    skipped += 1
+                else:
+                    inserted += 1
+        return inserted, skipped
 
     def list_transactions(
         self,

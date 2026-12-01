@@ -138,3 +138,39 @@ def test_unknown_account_is_rejected(store):
 def test_fractional_amounts_are_rejected(store, account):
     with pytest.raises(sqlite3.IntegrityError):
         store.add_transaction(txn(account, amount_cents=12.5))
+
+
+# -- bulk insert -----------------------------------------------------------
+
+
+def test_add_many_inserts_everything(store, account):
+    batch = [txn(account, dedup_key=f"k{i}") for i in range(3)]
+    assert store.add_many(batch) == (3, 0)
+    assert len(store.list_transactions()) == 3
+
+
+def test_add_many_counts_duplicates_across_and_within_batches(store, account):
+    store.add_transaction(txn(account, dedup_key="old"))
+    batch = [
+        txn(account, dedup_key="old"),
+        txn(account, dedup_key="new"),
+        txn(account, dedup_key="new"),
+    ]
+    assert store.add_many(batch) == (1, 2)
+    assert len(store.list_transactions()) == 2
+
+
+def test_add_many_with_nothing_is_a_no_op(store):
+    assert store.add_many([]) == (0, 0)
+
+
+def test_add_many_accepts_a_generator(store, account):
+    batch = (txn(account, dedup_key=str(i)) for i in range(2))
+    assert store.add_many(batch) == (2, 0)
+
+
+def test_add_many_is_atomic(store, account):
+    batch = [txn(account, dedup_key="good"), txn(account_id=999, dedup_key="bad")]
+    with pytest.raises(sqlite3.IntegrityError):
+        store.add_many(batch)
+    assert store.list_transactions() == []
