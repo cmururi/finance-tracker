@@ -26,11 +26,37 @@ class RowError(ValueError):
 
 @dataclass(frozen=True)
 class ColumnMapping:
-    """Names of the CSV columns to read. Matching ignores case and padding."""
+    """Names of the CSV columns to read. Matching ignores case and padding.
+
+    Describe amounts in one of two ways:
+
+    * ``amount``: a single signed column (negative means money out); or
+    * ``debit`` and/or ``credit``: separate columns for money out and money
+      in. Either cell may be blank, and the sign written in the file is
+      ignored (a debit is always money out, a credit always money in).
+
+    With no amount columns given, a single column named ``amount`` is used.
+    """
 
     date: str = "date"
     description: str = "description"
-    amount: str = "amount"
+    amount: str | None = None
+    debit: str | None = None
+    credit: str | None = None
+
+    def __post_init__(self) -> None:
+        split = self.debit is not None or self.credit is not None
+        if self.amount is not None and split:
+            raise ValueError(
+                "use either an amount column or debit/credit columns, not both"
+            )
+        if self.amount is None and not split:
+            object.__setattr__(self, "amount", "amount")
+
+    def amount_columns(self) -> list[str]:
+        """The mapped columns that carry the amount."""
+        names = (self.amount, self.debit, self.credit)
+        return [name for name in names if name is not None]
 
 
 @dataclass(frozen=True)
@@ -55,11 +81,35 @@ def _cell(record: list[str], position: int, column: str) -> str:
     return record[position]
 
 
+def _optional_amount(
+    record: list[str], index: dict[str, int], column: str | None
+) -> int | None:
+    """Read a column that may be blank; None if unmapped or blank."""
+    if column is None:
+        return None
+    position = index[_normalize(column)]
+    text = record[position].strip() if position < len(record) else ""
+    return parse_amount_to_cents(text) if text else None
+
+
 def _read_amount(
     record: list[str], mapping: ColumnMapping, index: dict[str, int]
 ) -> int:
-    column = mapping.amount
-    return parse_amount_to_cents(_cell(record, index[_normalize(column)], column))
+    if mapping.amount is not None:
+        column = mapping.amount
+        return parse_amount_to_cents(_cell(record, index[_normalize(column)], column))
+
+    debit = _optional_amount(record, index, mapping.debit)
+    credit = _optional_amount(record, index, mapping.credit)
+    if debit and credit:  # both non-zero (None and 0 are falsy)
+        raise ValueError("both the debit and credit columns have a value")
+    if debit:
+        return -abs(debit)
+    if credit:
+        return abs(credit)
+    if debit is None and credit is None:
+        raise ValueError("no amount: the debit and credit columns are both empty")
+    return 0  # a zero placeholder such as 0.00
 
 
 def parse_csv(
@@ -81,7 +131,7 @@ def parse_csv(
         raise ImportFormatError("the file is empty") from None
 
     index = {_normalize(name): position for position, name in enumerate(header)}
-    required = [mapping.date, mapping.description, mapping.amount]
+    required = [mapping.date, mapping.description, *mapping.amount_columns()]
     missing = [name for name in required if _normalize(name) not in index]
     if missing:
         found = ", ".join(_clean(name) for name in header)
