@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Your financial data must never be committed
+*.csv
+*.db
+*.sqlite
+*.sqlite3
+data/
+
+# Allow fabricated sample statements used in tests
+!tests/sample_statements/*.csv
+
+# Secrets and local config
+.env
+.env.*
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
