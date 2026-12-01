@@ -15,13 +15,15 @@ class ImportFormatError(ValueError):
     """The file as a whole cannot be imported (empty, or columns missing)."""
 
 
-class RowError(ValueError):
-    """A single row could not be parsed."""
+@dataclass(frozen=True)
+class RowError:
+    """A single row that could not be parsed, and why."""
 
-    def __init__(self, line: int, message: str) -> None:
-        super().__init__(f"line {line}: {message}")
-        self.line = line
-        self.message = message
+    line: int
+    message: str
+
+    def __str__(self) -> str:
+        return f"line {self.line}: {self.message}"
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,18 @@ class ParsedRow:
     description: str
     amount_cents: int
     line: int  # line number in the source file, for error messages
+
+
+@dataclass
+class ParseResult:
+    """Everything parsed from one file: good rows and the rows that failed."""
+
+    rows: list[ParsedRow]
+    errors: list[RowError]
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
 
 
 def _clean(name: str) -> str:
@@ -116,13 +130,13 @@ def parse_csv(
     lines: Iterable[str],
     mapping: ColumnMapping,
     date_format: str = DEFAULT_DATE_FORMAT,
-) -> list[ParsedRow]:
-    """Parse CSV text into rows, stopping at the first bad row.
+) -> ParseResult:
+    """Parse CSV text into rows, collecting every bad row instead of stopping.
 
     ``lines`` is any iterable of text lines, such as an open file (opened
     with ``newline=""``). Blank lines are skipped. Raises ImportFormatError
-    if the file is empty or lacks a mapped column, and RowError for the first
-    row that cannot be parsed.
+    if the file is empty or lacks a mapped column; problems in individual
+    rows are reported in ``ParseResult.errors`` with their line numbers.
     """
     reader = csv.reader(lines)
     try:
@@ -143,6 +157,7 @@ def parse_csv(
     description_at = index[_normalize(mapping.description)]
 
     rows: list[ParsedRow] = []
+    errors: list[RowError] = []
     for record in reader:
         if not any(cell.strip() for cell in record):
             continue  # blank line
@@ -161,5 +176,5 @@ def parse_csv(
                 )
             )
         except ValueError as exc:
-            raise RowError(line, str(exc)) from exc
-    return rows
+            errors.append(RowError(line, str(exc)))
+    return ParseResult(rows, errors)
