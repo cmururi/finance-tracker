@@ -1,0 +1,140 @@
+import sqlite3
+from datetime import date
+
+import pytest
+
+from tracker.storage import Storage, Transaction
+
+
+@pytest.fixture
+def store():
+    with Storage(":memory:") as s:
+        yield s
+
+
+@pytest.fixture
+def account(store):
+    return store.get_or_create_account("Checking", "USD")
+
+
+def txn(account_id, **overrides):
+    fields = dict(
+        account_id=account_id,
+        posted_on=date(2026, 1, 15),
+        description="Coffee shop",
+        amount_cents=-450,
+    )
+    fields.update(overrides)
+    return Transaction(**fields)
+
+
+# -- schema and accounts ---------------------------------------------------
+
+
+def test_reopening_a_database_file_keeps_data(tmp_path):
+    path = tmp_path / "tracker.db"
+    with Storage(path) as s:
+        account_id = s.get_or_create_account("Checking", "USD")
+        s.add_transaction(txn(account_id))
+    with Storage(path) as s:
+        assert len(s.list_transactions()) == 1
+
+
+def test_get_or_create_account_is_idempotent(store):
+    first = store.get_or_create_account("Checking", "USD")
+    second = store.get_or_create_account("Checking", "USD")
+    assert first == second
+
+
+def test_account_currency_mismatch_is_rejected(store):
+    store.get_or_create_account("Checking", "USD")
+    with pytest.raises(ValueError, match="currency"):
+        store.get_or_create_account("Checking", "EUR")
+
+
+# -- categories ------------------------------------------------------------
+
+
+def test_get_or_create_category_is_idempotent(store):
+    assert store.get_or_create_category("Food") == store.get_or_create_category(
+        "Food"
+    )
+    assert store.get_or_create_category("Food") != store.get_or_create_category(
+        "Rent"
+    )
+
+
+# -- transactions ----------------------------------------------------------
+
+
+def test_transaction_round_trip(store, account):
+    category = store.get_or_create_category("Food")
+    new_id = store.add_transaction(
+        txn(account, category_id=category, dedup_key="k1")
+    )
+    [saved] = store.list_transactions()
+    assert saved == Transaction(
+        id=new_id,
+        account_id=account,
+        posted_on=date(2026, 1, 15),
+        description="Coffee shop",
+        amount_cents=-450,
+        category_id=category,
+        dedup_key="k1",
+    )
+
+
+def test_transactions_are_listed_oldest_first(store, account):
+    store.add_transaction(txn(account, posted_on=date(2026, 3, 1)))
+    store.add_transaction(txn(account, posted_on=date(2026, 1, 1)))
+    store.add_transaction(txn(account, posted_on=date(2026, 2, 1)))
+    dates = [t.posted_on for t in store.list_transactions()]
+    assert dates == sorted(dates)
+
+
+def test_date_range_start_inclusive_end_exclusive(store, account):
+    for day in (date(2026, 1, 31), date(2026, 2, 1), date(2026, 2, 28), date(2026, 3, 1)):
+        store.add_transaction(txn(account, posted_on=day))
+    feb = store.list_transactions(start=date(2026, 2, 1), end=date(2026, 3, 1))
+    assert [t.posted_on for t in feb] == [date(2026, 2, 1), date(2026, 2, 28)]
+
+
+def test_filter_by_account(store, account):
+    other = store.get_or_create_account("Savings", "USD")
+    store.add_transaction(txn(account))
+    store.add_transaction(txn(other))
+    assert len(store.list_transactions(account_id=other)) == 1
+
+
+# -- duplicates ------------------------------------------------------------
+
+
+def test_same_dedup_key_in_same_account_is_skipped(store, account):
+    assert store.add_transaction(txn(account, dedup_key="abc")) is not None
+    assert store.add_transaction(txn(account, dedup_key="abc")) is None
+    assert len(store.list_transactions()) == 1
+
+
+def test_same_dedup_key_in_different_accounts_is_allowed(store, account):
+    other = store.get_or_create_account("Savings", "USD")
+    assert store.add_transaction(txn(account, dedup_key="abc")) is not None
+    assert store.add_transaction(txn(other, dedup_key="abc")) is not None
+
+
+def test_transactions_without_a_key_are_never_duplicates(store, account):
+    assert store.add_transaction(txn(account)) is not None
+    assert store.add_transaction(txn(account)) is not None
+    assert len(store.list_transactions()) == 2
+
+
+# -- integrity -------------------------------------------------------------
+
+
+def test_unknown_account_is_rejected(store):
+    with pytest.raises(sqlite3.IntegrityError):
+        store.add_transaction(txn(account_id=999))
+
+
+def test_fractional_amounts_are_rejected(store, account):
+    with pytest.raises(sqlite3.IntegrityError):
+        store.add_transaction(txn(account, amount_cents=12.5))
