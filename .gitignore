@@ -24,6 +24,9 @@ data/
 .env
 .env.*
 
+# Your personal categorization rules (copy rules.example.toml to start)
+rules.toml
+
 # Editors and OS
 .idea/
 .vscode/

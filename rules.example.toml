@@ -1,0 +1,55 @@
+# Example categorization rules for `tracker categorize`.
+#
+# Copy this file to rules.toml (git ignores that name, so your own rules stay
+# private) and edit it, then run:
+#
+#     tracker categorize --rules rules.toml
+#
+# Rules are tried from top to bottom and the FIRST match wins, so put
+# specific rules before general ones.
+#
+# Each rule has:
+#   category   required. The category to assign.
+#   contains   optional. Text, or a list of texts, to look for in the
+#              description (ignores case and extra spaces).
+#   regex      optional. A regular expression, also case-insensitive. Use
+#              single quotes so backslashes are kept as written.
+#   direction  optional. "in" (money in) or "out" (money out).
+#
+# A rule matches when ANY contains text or regex matches AND the direction
+# agrees. A rule with no contains or regex matches every description.
+
+[[rule]]
+category = "Income"
+contains = ["salary", "freelance"]
+direction = "in"
+
+[[rule]]
+category = "Housing"
+regex = '\b(rent|mortgage)\b'
+
+[[rule]]
+category = "Groceries"
+contains = ["grocery", "supermarket"]
+
+[[rule]]
+category = "Eating out"
+contains = ["coffee", "cafe", "restaurant"]
+
+[[rule]]
+category = "Transport"
+regex = '\b(bus|taxi|uber|bolt)\b'
+
+[[rule]]
+category = "Utilities"
+contains = ["electric", "water", "internet"]
+
+[[rule]]
+category = "Shopping"
+contains = ["book shop"]
+
+# A final catch-all leaves nothing uncategorized. Leave it out if you would
+# rather have unmatched descriptions listed so you can write rules for them.
+#
+# [[rule]]
+# category = "Other"
