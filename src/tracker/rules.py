@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -47,6 +48,19 @@ class Rule:
         if any(word and word in lowered for word in words):
             return True
         return any(pattern.search(collapsed) for pattern in self.patterns)
+
+
+def categorize(
+    rules: Sequence[Rule], description: str, amount_cents: int
+) -> str | None:
+    """Return the category of the first rule that matches, or None.
+
+    Order matters: put specific rules before general ones.
+    """
+    for rule in rules:
+        if rule.matches(description, amount_cents):
+            return rule.category
+    return None
 
 
 class RulesError(ValueError):
