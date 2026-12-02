@@ -7,7 +7,7 @@ name = "finance-tracker"
 version = "0.1.0"
 description = "Command-line personal finance tracker: import statements, categorize, report."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
