@@ -1,17 +1,20 @@
-"""Import a statement file into the database.
+"""Services that tie the pieces together.
 
-This is the one place that ties the pieces together: parse the CSV, give
-every row a dedup key, and save the rows atomically.
+* ``import_csv``: parse a CSV, give every row a dedup key, save atomically.
+* ``categorize_transactions``: apply categorization rules to stored data.
 """
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from tracker.dates import DEFAULT_DATE_FORMAT
-from tracker.dedup import assign_dedup_keys
+from tracker.dedup import assign_dedup_keys, normalize_description
 from tracker.importers.csv_importer import ColumnMapping, RowError, parse_csv
+from tracker.rules import Rule, categorize
 from tracker.storage import Storage, Transaction
 
 
@@ -63,3 +66,41 @@ def import_csv(
     ]
     inserted, duplicates = storage.add_many(transactions)
     return ImportSummary(inserted, duplicates, result.errors)
+
+
+@dataclass(frozen=True)
+class CategorizeSummary:
+    categorized: int  # transactions given a new category
+    unmatched: int  # uncategorized transactions that no rule matched
+    unmatched_descriptions: Counter[str]  # how often each such description occurs
+
+
+def categorize_transactions(
+    storage: Storage,
+    rules: Sequence[Rule],
+    *,
+    recategorize: bool = False,
+    dry_run: bool = False,
+) -> CategorizeSummary:
+    """Apply ``rules`` to the stored transactions.
+
+    By default only transactions without a category are looked at. With
+    ``recategorize`` every transaction is checked again; one that no rule
+    matches keeps the category it already has. With ``dry_run`` nothing is
+    saved, not even new category names, but the summary is the same.
+    """
+    names = storage.category_names()
+    changes: list[tuple[int, str]] = []
+    unmatched: Counter[str] = Counter()
+    for txn in storage.list_transactions(uncategorized_only=not recategorize):
+        name = categorize(rules, txn.description, txn.amount_cents)
+        if name is None:
+            if txn.category_id is None:
+                unmatched[normalize_description(txn.description)] += 1
+        elif names.get(txn.category_id) != name:
+            changes.append((txn.id, name))
+
+    if changes and not dry_run:
+        ids = {name: storage.get_or_create_category(name) for _, name in changes}
+        storage.set_categories((txn_id, ids[name]) for txn_id, name in changes)
+    return CategorizeSummary(len(changes), sum(unmatched.values()), unmatched)
