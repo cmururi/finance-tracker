@@ -138,6 +138,16 @@ class Storage:
         rows = self._conn.execute("SELECT id, name FROM categories").fetchall()
         return {row["id"]: row["name"] for row in rows}
 
+    def account_details(self) -> dict[int, tuple[str, str]]:
+        """Map each account id to its (name, currency) pair."""
+        rows = self._conn.execute(
+            "SELECT id, name, currency FROM accounts ORDER BY name, id"
+        ).fetchall()
+        return {
+            int(row["id"]): (str(row["name"]), str(row["currency"]))
+            for row in rows
+        }
+
     # -- transactions -----------------------------------------------------
 
     def add_transaction(self, txn: Transaction) -> int | None:
