@@ -10,12 +10,14 @@ money goes by month and category.
 
 - [x] Import transactions from CSV statements
 - [x] Duplicate detection, so re-importing a statement is safe
-- [ ] Rule-based categorization (keyword and regex rules in a config file)
+- [x] Rule-based categorization (keyword and regex rules in a config file)
 - [ ] Monthly and per-category reports
 - [ ] Budgets and alerts
 - [ ] REST API and web dashboard
 
 ## Quick start
+
+Requires Python 3.11 or newer.
 
 ```bash
 python -m venv .venv
@@ -67,6 +69,42 @@ How it behaves:
   format explicitly so day and month are never swapped.
 
 See `tests/sample_statements/` for fake example files.
+
+## Categorizing transactions
+
+Describe your categories as rules in a TOML file, then label everything:
+
+```bash
+cp rules.example.toml rules.toml    # Windows: copy rules.example.toml rules.toml
+tracker categorize                  # reads rules.toml, labels uncategorized transactions
+```
+
+```toml
+[[rule]]
+category = "Groceries"
+contains = ["grocery", "supermarket"]
+
+[[rule]]
+category = "Transport"
+regex = '\b(bus|taxi|uber)\b'
+direction = "out"
+```
+
+- Rules are tried top to bottom and the **first match wins**, so put specific
+  rules before general ones.
+- `contains` and `regex` ignore case and extra spaces. A rule matches if any of
+  its texts or patterns match; `direction` (`"in"` or `"out"`) additionally
+  restricts it to money in or money out.
+- A rule with no `contains` or `regex` matches everything, so a final
+  `category = "Other"` rule works as a catch-all.
+- After each run, the most common descriptions that no rule matched are listed,
+  so you know which rule to write next. Use `--dry-run` to preview without
+  saving.
+- By default only transactions without a category are touched. `--all` checks
+  every transaction again; one that no rule matches keeps its current category.
+- Mistakes in the rules file (misspelled keys, invalid regexes) are reported
+  with the rule number, and nothing is changed. Your `rules.toml` is
+  git-ignored; `rules.example.toml` is the tracked starting point.
 
 ## Privacy
 
