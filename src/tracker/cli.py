@@ -10,10 +10,12 @@ from pathlib import Path
 from tracker import __version__
 from tracker.dates import DEFAULT_DATE_FORMAT
 from tracker.importers.csv_importer import ColumnMapping, RowError
-from tracker.service import import_csv
+from tracker.rules import load_rules
+from tracker.service import categorize_transactions, import_csv
 from tracker.storage import Storage
 
 DEFAULT_DB = Path("tracker.db")
+DEFAULT_RULES = Path("rules.toml")
 MAX_SHOWN_ERRORS = 20
 
 
@@ -73,6 +75,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="import the valid rows and report the invalid ones",
     )
     imp.set_defaults(handler=_import_command)
+
+    cat = commands.add_parser(
+        "categorize",
+        help="assign categories to transactions using your rules",
+        description=(
+            "Assign a category to each transaction using the rules in a TOML "
+            "file. The first matching rule wins. By default only transactions "
+            "that have no category yet are touched."
+        ),
+    )
+    cat.add_argument(
+        "--rules",
+        type=Path,
+        default=DEFAULT_RULES,
+        help="rules file (default: %(default)s)",
+    )
+    cat.add_argument(
+        "--db", type=Path, default=DEFAULT_DB, help="database file (default: %(default)s)"
+    )
+    cat.add_argument(
+        "--all",
+        action="store_true",
+        help="check every transaction again, not only uncategorized ones",
+    )
+    cat.set_defaults(handler=_categorize_command)
     return parser
 
 
@@ -127,6 +154,24 @@ def _import_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -
     )
     if summary.errors:
         print(f"Skipped {len(summary.errors)} invalid row(s).")
+    return 0
+
+
+def _categorize_command(
+    args: argparse.Namespace, parser: argparse.ArgumentParser
+) -> int:
+    try:
+        rules = load_rules(args.rules)  # before touching the database
+        with Storage(args.db) as storage:
+            summary = categorize_transactions(storage, rules, recategorize=args.all)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print(
+        f"Categorized {summary.categorized} transaction(s). "
+        f"{summary.unmatched} left without a category."
+    )
     return 0
 
 
