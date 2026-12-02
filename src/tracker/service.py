@@ -15,6 +15,12 @@ from tracker.dates import DEFAULT_DATE_FORMAT
 from tracker.dedup import assign_dedup_keys, normalize_description
 from tracker.importers.csv_importer import ColumnMapping, RowError, parse_csv
 from tracker.rules import Rule, categorize
+from tracker.reports import (
+    CategorySpending,
+    MonthlyAccountSummary,
+    category_spending,
+    monthly_summary,
+)
 from tracker.storage import Storage, Transaction
 
 
@@ -104,3 +110,27 @@ def categorize_transactions(
         ids = {name: storage.get_or_create_category(name) for _, name in changes}
         storage.set_categories((txn_id, ids[name]) for txn_id, name in changes)
     return CategorizeSummary(len(changes), sum(unmatched.values()), unmatched)
+
+
+
+def get_monthly_summary(
+    storage: Storage, year: int, month: int
+) -> list[MonthlyAccountSummary]:
+    """Return the monthly income and expense summary for each account.
+
+    This service function is the application-facing entry point for monthly
+    reporting. The calculations remain in ``tracker.reports``.
+    """
+    return monthly_summary(storage, year, month)
+
+
+def get_category_spending(
+    storage: Storage, year: int, month: int
+) -> list[CategorySpending]:
+    """Return monthly expense totals grouped by category and account.
+
+    This service function delegates the reporting calculations to
+    ``tracker.reports`` and preserves its account/currency separation.
+    """
+    return category_spending(storage, year, month)
+
