@@ -174,3 +174,53 @@ def test_add_many_is_atomic(store, account):
     with pytest.raises(sqlite3.IntegrityError):
         store.add_many(batch)
     assert store.list_transactions() == []
+
+
+# -- categories on transactions -------------------------------------------
+
+
+def test_uncategorized_only_filters_the_listing(store, account):
+    food = store.get_or_create_category("Food")
+    store.add_transaction(txn(account, description="A", category_id=food))
+    store.add_transaction(txn(account, description="B"))
+    listed = store.list_transactions(uncategorized_only=True)
+    assert [t.description for t in listed] == ["B"]
+
+
+def test_category_names_maps_ids_to_names(store):
+    food = store.get_or_create_category("Food")
+    rent = store.get_or_create_category("Rent")
+    assert store.category_names() == {food: "Food", rent: "Rent"}
+
+
+def test_category_names_is_empty_without_categories(store):
+    assert store.category_names() == {}
+
+
+def test_set_categories_updates_and_counts(store, account):
+    food = store.get_or_create_category("Food")
+    first = store.add_transaction(txn(account))
+    second = store.add_transaction(txn(account))
+    assert store.set_categories([(first, food), (second, food)]) == 2
+    assert {t.category_id for t in store.list_transactions()} == {food}
+
+
+def test_set_categories_can_clear_a_category(store, account):
+    food = store.get_or_create_category("Food")
+    only = store.add_transaction(txn(account, category_id=food))
+    store.set_categories([(only, None)])
+    assert store.list_transactions()[0].category_id is None
+
+
+def test_set_categories_ignores_unknown_transactions(store):
+    food = store.get_or_create_category("Food")
+    assert store.set_categories([(12345, food)]) == 0
+
+
+def test_set_categories_is_atomic(store, account):
+    food = store.get_or_create_category("Food")
+    first = store.add_transaction(txn(account))
+    second = store.add_transaction(txn(account))
+    with pytest.raises(sqlite3.IntegrityError):
+        store.set_categories([(first, food), (second, 999)])  # 999: no such category
+    assert [t.category_id for t in store.list_transactions()] == [None, None]

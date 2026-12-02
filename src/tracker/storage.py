@@ -133,6 +133,11 @@ class Storage:
         ).fetchone()
         return int(row["id"])
 
+    def category_names(self) -> dict[int, str]:
+        """Map every category id to its name."""
+        rows = self._conn.execute("SELECT id, name FROM categories").fetchall()
+        return {row["id"]: row["name"] for row in rows}
+
     # -- transactions -----------------------------------------------------
 
     def add_transaction(self, txn: Transaction) -> int | None:
@@ -168,11 +173,13 @@ class Storage:
         account_id: int | None = None,
         start: date | None = None,
         end: date | None = None,
+        uncategorized_only: bool = False,
     ) -> list[Transaction]:
         """List transactions oldest first.
 
         ``start`` is inclusive and ``end`` is exclusive, so consecutive
-        months can be queried without overlap.
+        months can be queried without overlap. ``uncategorized_only`` keeps
+        just the transactions that have no category yet.
         """
         clauses: list[str] = []
         params: list[object] = []
@@ -185,6 +192,8 @@ class Storage:
         if end is not None:
             clauses.append("posted_on < ?")
             params.append(end.isoformat())
+        if uncategorized_only:
+            clauses.append("category_id IS NULL")
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = self._conn.execute(
             "SELECT id, account_id, posted_on, description, amount_cents, "
@@ -204,3 +213,20 @@ class Storage:
             )
             for row in rows
         ]
+
+    def set_categories(self, assignments: Iterable[tuple[int, int | None]]) -> int:
+        """Set the category of many transactions at once.
+
+        ``assignments`` pairs a transaction id with a category id (``None``
+        clears the category). All changes are saved together or not at all.
+        Returns how many transactions were updated.
+        """
+        updated = 0
+        with self._conn:
+            for transaction_id, category_id in assignments:
+                cur = self._conn.execute(
+                    "UPDATE transactions SET category_id = ? WHERE id = ?",
+                    (category_id, transaction_id),
+                )
+                updated += cur.rowcount
+        return updated
