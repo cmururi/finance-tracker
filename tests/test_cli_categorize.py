@@ -121,4 +121,70 @@ def test_help_renders(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["categorize", "--help"])
     assert exc.value.code == 0
-    assert "--rules" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "--rules" in out
+    assert "--dry-run" in out
+
+
+# -- the unmatched report and --dry-run ------------------------------------
+
+
+def import_many(tmp_path, rows):
+    statement = tmp_path / "many.csv"
+    statement.write_text("date,description,amount\n" + rows, encoding="utf-8")
+    path = tmp_path / "many.db"
+    code = main(
+        ["import", str(statement), "--account", "A", "--currency", "USD", "--db", str(path)]
+    )
+    assert code == 0
+    return path
+
+
+def test_unmatched_descriptions_are_listed(db, rules, capsys):
+    run(db, rules)
+    out = capsys.readouterr().out
+    assert "Most common descriptions with no matching rule:" in out
+    assert "mystery shop" in out
+
+
+def test_the_list_shows_how_often_each_description_occurs(tmp_path, rules, capsys):
+    db = import_many(
+        tmp_path,
+        "2026-01-01,Mystery Shop,-1.00\n"
+        "2026-01-02,MYSTERY SHOP,-2.00\n"
+        "2026-01-03,Other Place,-3.00\n",
+    )
+    capsys.readouterr()
+    run(db, rules)
+    lines = capsys.readouterr().out.splitlines()
+    assert "     2  mystery shop" in lines
+    assert "     1  other place" in lines
+
+
+def test_no_list_is_printed_when_everything_matches(db, tmp_path, capsys):
+    everything = tmp_path / "everything.toml"
+    everything.write_text(RULES + '\n[[rule]]\ncategory = "Other"\n', encoding="utf-8")
+    run(db, everything)
+    out = capsys.readouterr().out
+    assert "0 left without a category" in out
+    assert "Most common" not in out
+
+
+def test_long_lists_are_truncated(tmp_path, rules, capsys):
+    rows = "".join(f"2026-01-{day:02d},Place {day},-1.00\n" for day in range(1, 13))
+    db = import_many(tmp_path, rows)
+    capsys.readouterr()
+    run(db, rules)
+    out = capsys.readouterr().out
+    assert out.count("place ") == 10
+    assert "... and 2 more" in out
+
+
+def test_dry_run_reports_but_saves_nothing(db, rules, capsys):
+    assert run(db, rules, "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "Would categorize 2 transaction(s). 1 left without a category." in out
+    assert "Dry run: nothing was saved." in out
+    assert [name for _, name in labels(db)] == [None, None, None]
+    with Storage(db) as storage:
+        assert storage.category_names() == {}

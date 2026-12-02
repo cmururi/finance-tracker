@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from tracker.storage import Storage
 DEFAULT_DB = Path("tracker.db")
 DEFAULT_RULES = Path("rules.toml")
 MAX_SHOWN_ERRORS = 20
+MAX_SHOWN_UNMATCHED = 10
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -99,6 +101,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="check every transaction again, not only uncategorized ones",
     )
+    cat.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="show what would change without saving anything",
+    )
     cat.set_defaults(handler=_categorize_command)
     return parser
 
@@ -157,21 +164,39 @@ def _import_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -
     return 0
 
 
+def _print_unmatched(counts: Counter[str]) -> None:
+    """List the most common descriptions that no rule matched."""
+    if not counts:
+        return
+    print("\nMost common descriptions with no matching rule:")
+    for description, count in counts.most_common(MAX_SHOWN_UNMATCHED):
+        print(f"  {count:>4}  {description}")
+    hidden = len(counts) - MAX_SHOWN_UNMATCHED
+    if hidden > 0:
+        print(f"  ... and {hidden} more")
+
+
 def _categorize_command(
     args: argparse.Namespace, parser: argparse.ArgumentParser
 ) -> int:
     try:
         rules = load_rules(args.rules)  # before touching the database
         with Storage(args.db) as storage:
-            summary = categorize_transactions(storage, rules, recategorize=args.all)
+            summary = categorize_transactions(
+                storage, rules, recategorize=args.all, dry_run=args.dry_run
+            )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
+    verb = "Would categorize" if args.dry_run else "Categorized"
     print(
-        f"Categorized {summary.categorized} transaction(s). "
+        f"{verb} {summary.categorized} transaction(s). "
         f"{summary.unmatched} left without a category."
     )
+    _print_unmatched(summary.unmatched_descriptions)
+    if args.dry_run:
+        print("\nDry run: nothing was saved.")
     return 0
 
 
