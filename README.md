@@ -11,7 +11,7 @@ money goes by month and category.
 - [x] Import transactions from CSV statements
 - [x] Duplicate detection, so re-importing a statement is safe
 - [x] Rule-based categorization (keyword and regex rules in a config file)
-- [ ] Monthly and per-category reports
+- [x] Monthly and per-category reports
 - [ ] Budgets and alerts
 - [ ] REST API and web dashboard
 
@@ -105,6 +105,25 @@ direction = "out"
 - Mistakes in the rules file (misspelled keys, invalid regexes) are reported
   with the rule number, and nothing is changed. Your `rules.toml` is
   git-ignored; `rules.example.toml` is the tracked starting point.
+
+## Reporting
+
+Show income, expenses, and net cash flow for each account in a calendar month:
+
+```bash
+tracker report monthly --month 2026-01
+```
+
+Show monthly expenses grouped by category, including each category's share of
+that account's spending. Uncategorized expenses are included explicitly:
+
+```bash
+tracker report categories --month 2026-01
+```
+
+Both report commands accept `--db PATH` to select a database. Reports keep
+accounts and currencies separate; income is excluded from category spending.
+The month must use `YYYY-MM` format.
 
 ## Privacy
 
