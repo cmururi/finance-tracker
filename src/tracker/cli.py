@@ -6,19 +6,46 @@ import argparse
 import sys
 from collections import Counter
 from collections.abc import Sequence
+from decimal import Decimal
 from pathlib import Path
 
 from tracker import __version__
 from tracker.dates import DEFAULT_DATE_FORMAT
 from tracker.importers.csv_importer import ColumnMapping, RowError
 from tracker.rules import load_rules
-from tracker.service import categorize_transactions, import_csv
+from tracker.service import (
+    categorize_transactions,
+    get_category_spending,
+    get_monthly_summary,
+    import_csv,
+)
 from tracker.storage import Storage
 
 DEFAULT_DB = Path("tracker.db")
 DEFAULT_RULES = Path("rules.toml")
 MAX_SHOWN_ERRORS = 20
 MAX_SHOWN_UNMATCHED = 10
+
+
+def _parse_month(value: str) -> tuple[int, int]:
+    """Parse a YYYY-MM argument and reject invalid calendar months."""
+    try:
+        year_text, month_text = value.split("-", maxsplit=1)
+        if len(year_text) != 4 or len(month_text) != 2:
+            raise ValueError
+        year, month = int(year_text), int(month_text)
+        if year < 1 or not 1 <= month <= 12:
+            raise ValueError
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "month must be a valid calendar month in YYYY-MM format (e.g. 2026-01)"
+        ) from None
+    return year, month
+
+
+def _format_money(amount_cents: int, currency: str) -> str:
+    amount = Decimal(amount_cents) / Decimal(100)
+    return f"{currency} {amount:,.2f}"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -107,7 +134,36 @@ def build_parser() -> argparse.ArgumentParser:
         help="show what would change without saving anything",
     )
     cat.set_defaults(handler=_categorize_command)
+
+    report = commands.add_parser(
+        "report", help="show financial reports", description="Show reports for a calendar month."
+    )
+    report_commands = report.add_subparsers(dest="report_type", required=True)
+    monthly = report_commands.add_parser(
+        "monthly", help="show monthly income, expenses and net cash flow"
+    )
+    _add_report_options(monthly)
+    monthly.set_defaults(handler=_monthly_report_command)
+
+    categories = report_commands.add_parser(
+        "categories", help="show monthly expenses grouped by category"
+    )
+    _add_report_options(categories)
+    categories.set_defaults(handler=_category_report_command)
     return parser
+
+
+def _add_report_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--month",
+        required=True,
+        type=_parse_month,
+        metavar="YYYY-MM",
+        help="calendar month to report, e.g. 2026-01",
+    )
+    parser.add_argument(
+        "--db", type=Path, default=DEFAULT_DB, help="database file (default: %(default)s)"
+    )
 
 
 def _print_errors(errors: list[RowError]) -> None:
@@ -200,6 +256,57 @@ def _categorize_command(
     return 0
 
 
+def _monthly_report_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    year, month = args.month
+    try:
+        with Storage(args.db) as storage:
+            summaries = get_monthly_summary(storage, year, month)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Monthly financial summary — {year:04d}-{month:02d}")
+    if not summaries:
+        print(f"No transactions found for {year:04d}-{month:02d}.")
+        return 0
+
+    for summary in summaries:
+        print(f"\nAccount: {summary.account_name} ({summary.currency})")
+        print(f"  Income:        {_format_money(summary.income_cents, summary.currency)}")
+        print(f"  Expenses:      {_format_money(summary.expenses_cents, summary.currency)}")
+        print(f"  Net cash flow: {_format_money(summary.net_cents, summary.currency)}")
+        print(f"  Transactions:  {summary.transaction_count}")
+    return 0
+
+
+def _category_report_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    year, month = args.month
+    try:
+        with Storage(args.db) as storage:
+            summaries = get_category_spending(storage, year, month)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Category spending — {year:04d}-{month:02d}")
+    if not summaries:
+        print(f"No expenses found for {year:04d}-{month:02d}.")
+        return 0
+
+    current_account: tuple[int, str, str] | None = None
+    for summary in summaries:
+        account_key = (summary.account_id, summary.account_name, summary.currency)
+        if account_key != current_account:
+            current_account = account_key
+            print(f"\nAccount: {summary.account_name} ({summary.currency})")
+        amount = _format_money(summary.expenses_cents, summary.currency)
+        print(
+            f"  {summary.category_name}: {amount} "
+            f"({summary.percentage:.2f}%; {summary.transaction_count} transaction(s))"
+        )
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -212,3 +319,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
